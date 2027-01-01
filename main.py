@@ -28,7 +28,23 @@ def fetch_data(ticker):
     )
     if data is None or data.empty:
         return pd.DataFrame()
+def send_telegram(message):
+    from telegram_config import BOT_TOKEN, CHAT_ID
 
+    if not BOT_TOKEN or not CHAT_ID:
+        print("Telegram not configured")
+        return
+
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+
+    try:
+        requests.post(
+            url,
+            data={"chat_id": CHAT_ID, "text": message},
+            timeout=15
+        )
+    except Exception as exc:
+        print("Telegram error:", exc)
     # yfinance may return MultiIndex columns even for one ticker.
     if isinstance(data.columns, pd.MultiIndex):
         data.columns = data.columns.get_level_values(0)
