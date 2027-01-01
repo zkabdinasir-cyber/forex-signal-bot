@@ -10,7 +10,7 @@ import requests
 
 
 # SETTINGS
-SYMBOLS = {
+SYMBOLS = 
     # MAJOR PAIRS
     "EURUSD": "EURUSD=X",
     "GBPUSD": "GBPUSD=X",
