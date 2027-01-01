@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import yfinance as yf
-
+import requests
 # Prototype only: Yahoo Finance data is not an Exness live-price feed.
 # Instruments: GBPUSD, USDJPY, and Gold Futures (GC=F as a proxy for XAUUSD).
 SYMBOLS = {
@@ -184,3 +184,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    
