@@ -11,9 +11,45 @@ import requests
 
 # SETTINGS
 SYMBOLS = {
+    # MAJOR PAIRS
+    "EURUSD": "EURUSD=X",
     "GBPUSD": "GBPUSD=X",
     "USDJPY": "USDJPY=X",
-    "GOLD_PROXY": "GC=F",
+    "USDCHF": "USDCHF=X",
+    "USDCAD": "USDCAD=X",
+    "AUDUSD": "AUDUSD=X",
+    "NZDUSD": "NZDUSD=X",
+
+    # CROSS PAIRS
+    "EURGBP": "EURGBP=X",
+    "EURJPY": "EURJPY=X",
+    "EURCHF": "EURCHF=X",
+    "EURCAD": "EURCAD=X",
+    "EURAUD": "EURAUD=X",
+    "EURNZD": "EURNZD=X",
+
+    "GBPJPY": "GBPJPY=X",
+    "GBPCHF": "GBPCHF=X",
+    "GBPCAD": "GBPCAD=X",
+    "GBPAUD": "GBPAUD=X",
+    "GBPNZD": "GBPNZD=X",
+
+    "AUDJPY": "AUDJPY=X",
+    "AUDNZD": "AUDNZD=X",
+    "AUDCAD": "AUDCAD=X",
+    "AUDCHF": "AUDCHF=X",
+
+    "NZDJPY": "NZDJPY=X",
+    "NZDCAD": "NZDCAD=X",
+    "NZDCHF": "NZDCHF=X",
+
+    "CADJPY": "CADJPY=X",
+    "CADCHF": "CADCHF=X",
+    "CHFJPY": "CHFJPY=X",
+
+    # GOLD
+    "GOLD": "GC=F",
+}
 }
 
 INTERVAL = "1h"
