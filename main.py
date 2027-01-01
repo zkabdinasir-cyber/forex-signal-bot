@@ -49,6 +49,7 @@ SYMBOLS ={
 
     # GOLD
     "GOLD": "GC=F",
+}
 
 
 
