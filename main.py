@@ -9,8 +9,11 @@ import yfinance as yf
 import requests
 
 
-# SETTINGS
-SYMBOLS ={
+# ==========================================
+# FOREX SIGNAL BOT V2
+# ==========================================
+
+SYMBOLS = {
     # MAJOR PAIRS
     "EURUSD": "EURUSD=X",
     "GBPUSD": "GBPUSD=X",
@@ -20,7 +23,7 @@ SYMBOLS ={
     "AUDUSD": "AUDUSD=X",
     "NZDUSD": "NZDUSD=X",
 
-    # CROSS PAIRS
+    # EUR CROSS PAIRS
     "EURGBP": "EURGBP=X",
     "EURJPY": "EURJPY=X",
     "EURCHF": "EURCHF=X",
@@ -28,35 +31,41 @@ SYMBOLS ={
     "EURAUD": "EURAUD=X",
     "EURNZD": "EURNZD=X",
 
+    # GBP CROSS PAIRS
     "GBPJPY": "GBPJPY=X",
     "GBPCHF": "GBPCHF=X",
     "GBPCAD": "GBPCAD=X",
     "GBPAUD": "GBPAUD=X",
     "GBPNZD": "GBPNZD=X",
 
+    # AUD CROSS PAIRS
     "AUDJPY": "AUDJPY=X",
     "AUDNZD": "AUDNZD=X",
     "AUDCAD": "AUDCAD=X",
     "AUDCHF": "AUDCHF=X",
 
+    # NZD CROSS PAIRS
     "NZDJPY": "NZDJPY=X",
     "NZDCAD": "NZDCAD=X",
     "NZDCHF": "NZDCHF=X",
 
+    # CAD AND CHF CROSS PAIRS
     "CADJPY": "CADJPY=X",
     "CADCHF": "CADCHF=X",
     "CHFJPY": "CHFJPY=X",
 
-    # GOLD
+    # GOLD FUTURES PROXY
     "GOLD": "GC=F",
 }
-
-
 
 INTERVAL = "1h"
 PERIOD = "1mo"
 POLL_SECONDS = 900
 MIN_CANDLES = 60
+
+MIN_AGREEMENT = 3
+ATR_SL_MULTIPLIER = 1.5
+RISK_REWARD = 2.0
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -64,10 +73,13 @@ CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 last_alerted = {}
 
 
+# ==========================================
 # TELEGRAM
+# ==========================================
+
 def send_telegram(message):
     if not BOT_TOKEN or not CHAT_ID:
-        print("Telegram not configured")
+        print("Telegram credentials are missing.")
         return False
 
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -75,19 +87,31 @@ def send_telegram(message):
     try:
         response = requests.post(
             url,
-            data={"chat_id": CHAT_ID, "text": message},
-            timeout=15,
+            data={
+                "chat_id": CHAT_ID,
+                "text": message
+            },
+            timeout=20
         )
-        response.raise_for_status()
-        print("Telegram message sent")
+
+        result = response.json()
+
+        if not result.get("ok"):
+            print("Telegram error:", result)
+            return False
+
+        print("Telegram message sent.")
         return True
 
-    except Exception as exc:
-        print("Telegram error:", exc)
+    except Exception as error:
+        print("Telegram connection error:", error)
         return False
 
 
+# ==========================================
 # MARKET DATA
+# ==========================================
+
 def fetch_data(ticker):
     try:
         data = yf.download(
@@ -96,229 +120,255 @@ def fetch_data(ticker):
             interval=INTERVAL,
             progress=False,
             auto_adjust=False,
-            threads=False,
+            threads=False
         )
 
-        if not isinstance(data, pd.DataFrame) or data.empty:
-            print("No data received:", ticker)
+        if data is None or data.empty:
             return pd.DataFrame()
 
         if isinstance(data.columns, pd.MultiIndex):
-            if ticker in data.columns.get_level_values(-1):
-                data = data.xs(ticker, axis=1, level=-1)
-            else:
-                data.columns = data.columns.get_level_values(0)
+            data.columns = data.columns.get_level_values(0)
 
-        data.columns = [str(col).title() for col in data.columns]
         data = data.loc[:, ~data.columns.duplicated()]
 
-        needed = ["Open", "High", "Low", "Close"]
+        required = ["Open", "High", "Low", "Close"]
 
-        if not all(col in data.columns for col in needed):
-            print("Missing OHLC columns:", ticker)
+        if not all(column in data.columns for column in required):
             return pd.DataFrame()
 
-        data = data[needed].dropna().copy()
+        data = data.dropna(subset=required)
+
+        if len(data) < MIN_CANDLES:
+            return pd.DataFrame()
+
         return data
 
-    except Exception as exc:
-        print("Download error:", ticker, exc)
+    except Exception as error:
+        print(f"Data error for {ticker}: {error}")
         return pd.DataFrame()
 
 
-# INDICATORS
-def ema(series, span):
-    return series.ewm(span=span, adjust=False).mean()
+# ==========================================
+# TECHNICAL INDICATORS
+# ==========================================
 
-
-# STRATEGY 1
-def strategy_trend_pullback(df):
-    if len(df) < 55:
-        return "WAIT"
+def calculate_indicators(df):
+    df = df.copy()
 
     close = df["Close"]
-    fast = ema(close, 20)
-    slow = ema(close, 50)
+    high = df["High"]
+    low = df["Low"]
 
-    bullish = (
-        fast.iloc[-1] > slow.iloc[-1]
-        and close.iloc[-1] > fast.iloc[-1]
-        and close.iloc[-2] <= fast.iloc[-2]
-    )
+    df["EMA20"] = close.ewm(span=20, adjust=False).mean()
+    df["EMA50"] = close.ewm(span=50, adjust=False).mean()
 
-    bearish = (
-        fast.iloc[-1] < slow.iloc[-1]
-        and close.iloc[-1] < fast.iloc[-1]
-        and close.iloc[-2] >= fast.iloc[-2]
-    )
+    delta = close.diff()
 
-    if bullish:
-        return "BUY"
-    if bearish:
-        return "SELL"
-    return "WAIT"
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
 
+    avg_gain = gain.ewm(
+        alpha=1 / 14,
+        min_periods=14,
+        adjust=False
+    ).mean()
 
-# STRATEGY 2
-def strategy_liquidity_sweep_bos(df):
-    if len(df) < 22:
-        return "WAIT"
+    avg_loss = loss.ewm(
+        alpha=1 / 14,
+        min_periods=14,
+        adjust=False
+    ).mean()
 
-    recent = df.iloc[-21:-1]
-    last = df.iloc[-1]
+    rs = avg_gain / avg_loss.replace(0, np.nan)
 
-    prior_high = recent["High"].max()
-    prior_low = recent["Low"].min()
+    df["RSI"] = 100 - (100 / (1 + rs))
 
-    if (
-        last["Low"] < prior_low
-        and last["Close"] > prior_low
-        and last["Close"] > last["Open"]
-    ):
-        return "BUY"
-
-    if (
-        last["High"] > prior_high
-        and last["Close"] < prior_high
-        and last["Close"] < last["Open"]
-    ):
-        return "SELL"
-
-    return "WAIT"
-
-
-# STRATEGY 3
-def strategy_order_block(df):
-    if len(df) < 8:
-        return "WAIT"
-
-    window = df.iloc[-6:-1]
-    last = df.iloc[-1]
-
-    avg_body = float(
-        (window["Close"] - window["Open"]).abs().mean()
-    )
-
-    for i in range(len(window) - 1):
-        a = window.iloc[i]
-        b = window.iloc[i + 1]
-
-        body = abs(float(b["Close"] - b["Open"]))
-
-        if body > 1.5 * max(avg_body, 1e-9):
-
-            if (
-                a["Close"] < a["Open"]
-                and b["Close"] > b["Open"]
-                and last["Close"] > a["High"]
-            ):
-                return "BUY"
-
-            if (
-                a["Close"] > a["Open"]
-                and b["Close"] < b["Open"]
-                and last["Close"] < a["Low"]
-            ):
-                return "SELL"
-
-    return "WAIT"
-
-
-# STRATEGY 4
-def strategy_fvg(df):
-    if len(df) < 4:
-        return "WAIT"
-
-    a = df.iloc[-3]
-    last = df.iloc[-1]
-
-    bullish_gap = a["High"] < last["Low"]
-    bearish_gap = a["Low"] > last["High"]
-
-    if bullish_gap and last["Close"] > last["Open"]:
-        return "BUY"
-
-    if bearish_gap and last["Close"] < last["Open"]:
-        return "SELL"
-
-    return "WAIT"
-
-
-STRATEGIES = {
-    "Trend Pullback": strategy_trend_pullback,
-    "Liquidity Sweep + BOS": strategy_liquidity_sweep_bos,
-    "Order Block": strategy_order_block,
-    "Fair Value Gap": strategy_fvg,
-}
-
-
-# SIGNAL GENERATOR
-def make_signal(df):
-    votes = {
-        name: strategy(df)
-        for name, strategy in STRATEGIES.items()
-    }
-
-    buys = sum(vote == "BUY" for vote in votes.values())
-    sells = sum(vote == "SELL" for vote in votes.values())
-
-    if buys >= 3:
-        direction = "BUY"
-    elif sells >= 3:
-        direction = "SELL"
-    else:
-        direction = "NO SIGNAL"
-
-    entry = float(df["Close"].iloc[-1])
+    previous_close = close.shift(1)
 
     tr = pd.concat(
         [
-            df["High"] - df["Low"],
-            (df["High"] - df["Close"].shift()).abs(),
-            (df["Low"] - df["Close"].shift()).abs(),
+            high - low,
+            (high - previous_close).abs(),
+            (low - previous_close).abs()
         ],
-        axis=1,
+        axis=1
     ).max(axis=1)
 
-    atr = tr.rolling(14).mean().iloc[-1]
+    df["ATR"] = tr.ewm(
+        alpha=1 / 14,
+        adjust=False
+    ).mean()
 
-    if pd.isna(atr) or not np.isfinite(float(atr)) or atr <= 0:
-        atr = float((df["High"] - df["Low"]).tail(14).mean())
-
-    atr = float(atr)
-
-    sl = None
-    tp = None
-
-    if direction == "BUY":
-        sl = entry - 1.5 * atr
-        tp = entry + 2.0 * atr
-
-    elif direction == "SELL":
-        sl = entry + 1.5 * atr
-        tp = entry - 2.0 * atr
-
-    return votes, direction, entry, sl, tp
+    return df.dropna()
 
 
-# MARKET SCANNER
-def check_market(name, ticker):
+# ==========================================
+# STRATEGY 1: TREND PULLBACK
+# ==========================================
+
+def trend_pullback(df):
+    current = df.iloc[-1]
+
+    if (
+        current["EMA20"] > current["EMA50"]
+        and current["Close"] > current["EMA20"]
+        and current["Low"] <= current["EMA20"]
+        and current["RSI"] > 50
+    ):
+        return "BUY"
+
+    if (
+        current["EMA20"] < current["EMA50"]
+        and current["Close"] < current["EMA20"]
+        and current["High"] >= current["EMA20"]
+        and current["RSI"] < 50
+    ):
+        return "SELL"
+
+    return "WAIT"
+
+
+# ==========================================
+# STRATEGY 2: LIQUIDITY SWEEP + BOS
+# ==========================================
+
+def liquidity_sweep_bos(df):
+    current = df.iloc[-1]
+    previous = df.iloc[-11:-1]
+
+    previous_high = previous["High"].max()
+    previous_low = previous["Low"].min()
+
+    if (
+        current["Low"] < previous_low
+        and current["Close"] > previous_high
+    ):
+        return "BUY"
+
+    if (
+        current["High"] > previous_high
+        and current["Close"] < previous_low
+    ):
+        return "SELL"
+
+    return "WAIT"
+
+
+# ==========================================
+# STRATEGY 3: ORDER BLOCK
+# ==========================================
+
+def order_block(df):
+    current = df.iloc[-1]
+    previous = df.iloc[-7:-1]
+
+    bullish_blocks = previous[
+        previous["Close"] < previous["Open"]
+    ]
+
+    bearish_blocks = previous[
+        previous["Close"] > previous["Open"]
+    ]
+
+    if not bullish_blocks.empty:
+        block = bullish_blocks.iloc[-1]
+
+        if (
+            current["Close"] > block["High"]
+            and current["EMA20"] > current["EMA50"]
+        ):
+            return "BUY"
+
+    if not bearish_blocks.empty:
+        block = bearish_blocks.iloc[-1]
+
+        if (
+            current["Close"] < block["Low"]
+            and current["EMA20"] < current["EMA50"]
+        ):
+            return "SELL"
+
+    return "WAIT"
+
+
+# ==========================================
+# STRATEGY 4: FAIR VALUE GAP
+# ==========================================
+
+def fair_value_gap(df):
+    current = df.iloc[-1]
+    two_candles_ago = df.iloc[-3]
+
+    bullish_gap = (
+        current["Low"] > two_candles_ago["High"]
+    )
+
+    bearish_gap = (
+        current["High"] < two_candles_ago["Low"]
+    )
+
+    if (
+        bullish_gap
+        and current["Close"] > current["Open"]
+    ):
+        return "BUY"
+
+    if (
+        bearish_gap
+        and current["Close"] < current["Open"]
+    ):
+        return "SELL"
+
+    return "WAIT"
+
+
+# ==========================================
+# RUN ALL STRATEGIES
+# ==========================================
+
+def analyze_market(name, ticker):
     print(f"\n--- {name} ({ticker}) ---")
 
     df = fetch_data(ticker)
 
-    if df.empty or len(df) < MIN_CANDLES:
-        print("DATA NOT READY: Not enough 1H candles.")
+    if df.empty:
+        print("No sufficient market data.")
         return
 
-    votes, direction, entry, sl, tp = make_signal(df)
+    df = calculate_indicators(df)
 
-    candle_time = str(df.index[-1])
+    if len(df) < MIN_CANDLES:
+        print("Not enough candles after indicators.")
+        return
 
-    print("Latest candle:", candle_time)
+    strategies = {
+        "Trend Pullback": trend_pullback,
+        "Liquidity Sweep + BOS": liquidity_sweep_bos,
+        "Order Block": order_block,
+        "Fair Value Gap": fair_value_gap
+    }
 
-    for strategy, vote in votes.items():
-        print(f"{strategy}: {vote}")
+    votes = {}
+
+    for strategy_name, strategy_function in strategies.items():
+        try:
+            vote = strategy_function(df)
+        except Exception as error:
+            print(f"{strategy_name} error: {error}")
+            vote = "WAIT"
+
+        votes[strategy_name] = vote
+        print(f"{strategy_name}: {vote}")
+
+    buy_votes = list(votes.values()).count("BUY")
+    sell_votes = list(votes.values()).count("SELL")
+
+    if buy_votes >= MIN_AGREEMENT:
+        direction = "BUY"
+    elif sell_votes >= MIN_AGREEMENT:
+        direction = "SELL"
+    else:
+        direction = "NO SIGNAL"
 
     print("Decision:", direction)
 
@@ -326,62 +376,107 @@ def check_market(name, ticker):
         print("Fewer than 3 strategies agree.")
         return
 
-    print(f"Entry reference: {entry:.5f}")
-    print(f"Stop Loss:       {sl:.5f}")
-    print(f"Take Profit:     {tp:.5f}")
+    current = df.iloc[-1]
+    candle_time = str(df.index[-1])
 
-    print("Confirm price and spread on Exness MT5 Demo.")
-
-    signal_id = (direction, candle_time)
-
-    if last_alerted.get(name) == signal_id:
-        print("Telegram alert already sent for this candle.")
+    if last_alerted.get(name) == candle_time:
+        print("Signal already sent for this candle.")
         return
 
-    message = (
-        f"FOREX SIGNAL BOT\n\n"
-        f"Market: {name}\n"
-        f"Decision: {direction}\n"
-        f"Timeframe: {INTERVAL}\n"
-        f"Entry: {entry:.5f}\n"
-        f"Stop Loss: {sl:.5f}\n"
-        f"Take Profit: {tp:.5f}\n\n"
-        f"Strategy votes:\n"
-        + "\n".join(
-            f"{strategy}: {vote}"
-            for strategy, vote in votes.items()
-        )
-        + "\n\nData: Yahoo Finance\n"
-        "Signal only. No automatic trades."
-    )
+    entry = float(current["Close"])
+    atr = float(current["ATR"])
 
-    if send_telegram(message):
-        last_alerted[name] = signal_id
+    if not np.isfinite(atr) or atr <= 0:
+        print("Invalid ATR.")
+        return
+
+    risk = atr * ATR_SL_MULTIPLIER
+
+    if direction == "BUY":
+        stop_loss = entry - risk
+        take_profit = entry + (risk * RISK_REWARD)
+    else:
+        stop_loss = entry + risk
+        take_profit = entry - (risk * RISK_REWARD)
+
+    signal = f"""
+FOREX SIGNAL BOT V2
+
+Market: {name}
+Direction: {direction}
+
+Timeframe: {INTERVAL}
+Entry: {entry:.5f}
+Stop Loss: {stop_loss:.5f}
+Take Profit: {take_profit:.5f}
+
+BUY votes: {buy_votes}
+SELL votes: {sell_votes}
+
+Strategies:
+{chr(10).join(f"{key}: {value}" for key, value in votes.items())}
+
+Candle: {candle_time}
+
+Data: Yahoo Finance
+Gold: GC=F futures proxy
+
+NEWS WARNING:
+Live economic calendar is not connected.
+Check high-impact news before trading.
+
+Signal only. No automatic orders.
+"""
+
+    print(signal)
+
+    if send_telegram(signal):
+        last_alerted[name] = candle_time
 
 
-# MAIN PROGRAM
-def main():
-    print("FOREX SIGNAL BOT V1 - SIGNAL ONLY")
+# ==========================================
+# MAIN BOT
+# ==========================================
+
+def run_bot():
+    print("=" * 45)
+    print("FOREX SIGNAL BOT V2")
+    print("29 MARKETS")
+    print("28 Forex pairs + Gold")
+    print("Signal only. No automatic trading.")
     print("Data source: Yahoo Finance")
-    print("Not an Exness live-price feed.")
-    print("No automatic orders are placed.")
+    print("=" * 45)
 
     if not BOT_TOKEN or not CHAT_ID:
         print("WARNING: Telegram credentials are not configured.")
 
     while True:
+        scan_start = time.time()
+
         print("\nScan time:", datetime.now(timezone.utc).isoformat())
 
         for name, ticker in SYMBOLS.items():
             try:
-                check_market(name, ticker)
+                analyze_market(name, ticker)
+            except Exception as error:
+                print(f"Market error {name}: {error}")
+                continue
 
-            except Exception as exc:
-                print(f"{name}: ERROR: {exc}")
+        elapsed = time.time() - scan_start
+        wait_time = max(0, POLL_SECONDS - elapsed)
 
-        print(f"\nNext scan in {POLL_SECONDS // 60} minutes.")
-        time.sleep(POLL_SECONDS)
+        print(f"\nScan completed in {elapsed:.1f} seconds.")
+        print(f"Next scan in {wait_time:.1f} seconds.")
 
+        time.sleep(wait_time)
+
+
+# ==========================================
+# START
+# ==========================================
 
 if __name__ == "__main__":
-    main()
+    try:
+        run_bot()
+    except KeyboardInterrupt:
+        print("\nBot stopped by user.")
