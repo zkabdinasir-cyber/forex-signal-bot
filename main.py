@@ -16,17 +16,25 @@ INTERVAL = "1h"
 PERIOD = "1mo"
 POLL_SECONDS = 900  # 15 minutes
 
-
 def fetch_data(ticker):
-    data = yf.download(
-        ticker,
-        period=PERIOD,
-        interval=INTERVAL,
-        progress=False,
-        auto_adjust=False,
-        threads=False,
-    )
-    if data is None or data.empty:
+    try:
+        data = yf.download(
+            ticker,
+            period=PERIOD,
+            interval=INTERVAL,
+            progress=False,
+            auto_adjust=False,
+            threads=False,
+        )
+
+        if data is None or data.empty:
+            print(f"No data received for {ticker}")
+            return pd.DataFrame()
+
+        return data.dropna()
+
+    except Exception as e:
+        print(f"Download error {ticker}: {e}")
         return pd.DataFrame()
 def send_telegram(message):
     from telegram_config import BOT_TOKEN, CHAT_ID
