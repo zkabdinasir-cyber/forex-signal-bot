@@ -49,7 +49,7 @@ SYMBOLS =
 
     # GOLD
     "GOLD": "GC=F",
-}
+
 
 
 INTERVAL = "1h"
